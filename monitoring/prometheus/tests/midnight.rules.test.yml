@@ -1,0 +1,317 @@
+# This file is part of https://github.com/midnightntwrk/midnight-node-docker
+# Copyright (C) 2025 Midnight Foundation
+# SPDX-License-Identifier: Apache-2.0
+# Licensed under the Apache License, Version 2.0 (the "License");
+# You may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Run: promtool test rules monitoring/prometheus/tests/*.test.yml
+
+rule_files:
+  - ../rules/midnight.rules.yml
+  - ../rules/beefy.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A healthy node: blocks every 6 s (10 per minute), finality 2 blocks
+  # behind, 8 peers, Cardano slot advancing, db-sync in step. Nothing fires.
+  - name: healthy node raises no alerts
+    interval: 1m
+    input_series:
+      - series: 'up{job="midnight-node", instance="mn"}'
+        values: '1x60'
+      - series: 'substrate_block_height{status="best", job="midnight-node", instance="mn"}'
+        values: '1000+10x60'
+      - series: 'substrate_block_height{status="finalized", job="midnight-node", instance="mn"}'
+        values: '998+10x60'
+      - series: 'substrate_block_height{status="sync_target", job="midnight-node", instance="mn"}'
+        values: '1000+10x60'
+      - series: 'substrate_sub_libp2p_peers_count{job="midnight-node", instance="mn"}'
+        values: '8x60'
+      - series: 'substrate_sub_libp2p_is_major_syncing{job="midnight-node", instance="mn"}'
+        values: '0x60'
+      - series: 'substrate_process_start_time_seconds{job="midnight-node", instance="mn"}'
+        values: '1700000000x60'
+      - series: 'partner_chains_data_source_latest_cardano_block_slot{job="midnight-node", instance="mn"}'
+        values: '5000+60x60'
+      - series: 'substrate_beefy_best_block{job="midnight-node", instance="mn"}'
+        values: '990+10x60'
+      - series: 'up{job="cardano-db-sync", instance="ds"}'
+        values: '1x60'
+      - series: 'cardano_db_sync_db_block_height{job="cardano-db-sync", instance="ds"}'
+        values: '100+3x60'
+      - series: 'cardano_db_sync_node_block_height{job="cardano-db-sync", instance="ds"}'
+        values: '101+3x60'
+    alert_rule_test:
+      - {eval_time: 60m, alertname: MidnightNodeDown, exp_alerts: []}
+      - {eval_time: 60m, alertname: MidnightNodeRestarting, exp_alerts: []}
+      - {eval_time: 60m, alertname: MidnightNoPeers, exp_alerts: []}
+      - {eval_time: 60m, alertname: MidnightLowPeers, exp_alerts: []}
+      - {eval_time: 60m, alertname: MidnightBestBlockStalled, exp_alerts: []}
+      - {eval_time: 60m, alertname: MidnightFinalityLagging, exp_alerts: []}
+      - {eval_time: 60m, alertname: MidnightFinalityStalled, exp_alerts: []}
+      - {eval_time: 60m, alertname: MidnightNodeBehindNetwork, exp_alerts: []}
+      - {eval_time: 60m, alertname: MidnightCardanoObservationStalled, exp_alerts: []}
+      - {eval_time: 60m, alertname: MidnightBeefyLaggingGrandpa, exp_alerts: []}
+      - {eval_time: 60m, alertname: MidnightBeefyStalled, exp_alerts: []}
+      - {eval_time: 60m, alertname: DbSyncDown, exp_alerts: []}
+      - {eval_time: 60m, alertname: DbSyncStalled, exp_alerts: []}
+      - {eval_time: 60m, alertname: DbSyncBehindCardanoNode, exp_alerts: []}
+      - {eval_time: 60m, alertname: CardanoNodeTipStalled, exp_alerts: []}
+
+  - name: node down for 2 minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="midnight-node", instance="mn"}'
+        values: '1 1 0 0 0 0'
+    alert_rule_test:
+      - {eval_time: 3m, alertname: MidnightNodeDown, exp_alerts: []}
+      - eval_time: 4m
+        alertname: MidnightNodeDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: midnight-node, instance: mn}
+            exp_annotations:
+              summary: "Midnight node mn is not answering metrics scrapes"
+              description: "Prometheus has not scraped mn for 2 minutes. The node process is down, restarting, or its metrics port is blocked."
+              runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightnodedown"
+
+  - name: crash loop
+    interval: 1m
+    input_series:
+      - series: 'substrate_process_start_time_seconds{job="midnight-node", instance="mn"}'
+        values: '100 100 200 200 300 300 400 400'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: MidnightNodeRestarting, exp_alerts: []}
+      - eval_time: 7m
+        alertname: MidnightNodeRestarting
+        exp_alerts:
+          - exp_labels: {severity: warning, job: midnight-node, instance: mn}
+            exp_annotations: {"description": "The node keeps exiting. Usual causes: db-sync Postgres unreachable or not offering TLS, wrong CFG_PRESET, out of memory.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightnoderestarting", "summary": "Midnight node mn restarted 3 times in 30 minutes"}
+
+  - name: no peers then low peers
+    interval: 1m
+    input_series:
+      - series: 'substrate_sub_libp2p_peers_count{job="midnight-node", instance="mn"}'
+        values: '8 0 0 0 0 0 0 2x20'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: MidnightNoPeers
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: mn}
+            exp_annotations: {"description": "With no peers the node cannot import or announce blocks.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightnopeers", "summary": "Midnight node mn has no peers"}
+      - {eval_time: 9m, alertname: MidnightNoPeers, exp_alerts: []}
+      - {eval_time: 10m, alertname: MidnightLowPeers, exp_alerts: []}
+      - eval_time: 17m
+        alertname: MidnightLowPeers
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: mn}
+            exp_annotations: {"description": "Fewer than 3 peers for 15 minutes. One more lost peer can isolate the node.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightlowpeers", "summary": "Midnight node mn has only 2 peers"}
+
+  # The best block freezes at minute 10.
+  - name: best block stalls
+    interval: 1m
+    input_series:
+      - series: 'substrate_block_height{status="best", job="midnight-node", instance="mn"}'
+        values: '1000+10x10 1100x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: MidnightBestBlockStalled, exp_alerts: []}
+      - eval_time: 17m
+        alertname: MidnightBestBlockStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, status: best, job: midnight-node, instance: mn}
+            exp_annotations: {"description": "Midnight produces a block about every 6 seconds. A node stuck at the same best block is either cut off, waiting on its Cardano data, or the chain itself has stopped.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightbestblockstalled", "summary": "Midnight node mn has not imported a block for 7 minutes"}
+
+  # GRANDPA stops at minute 10 while blocks keep coming.
+  - name: finality lags and then stalls
+    interval: 1m
+    input_series:
+      - series: 'substrate_block_height{status="best", job="midnight-node", instance="mn"}'
+        values: '1000+10x40'
+      - series: 'substrate_block_height{status="finalized", job="midnight-node", instance="mn"}'
+        values: '998+10x10 1098x30'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: MidnightFinalityLagging, exp_alerts: []}
+      # lag passes 50 blocks at minute 16, plus 5 minutes "for"
+      - eval_time: 21m
+        alertname: MidnightFinalityLagging
+        exp_alerts:
+          - exp_labels: {severity: warning, job: midnight-node, instance: mn}
+            exp_annotations: {"description": "Finality normally trails the best block by a few blocks. A growing gap means GRANDPA voters are offline or this node is not receiving justifications.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightfinalitylagging", "summary": "GRANDPA finality on mn is 112 blocks behind the best block"}
+      - {eval_time: 18m, alertname: MidnightFinalityStalled, exp_alerts: []}
+      - eval_time: 26m
+        alertname: MidnightFinalityStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, status: finalized, job: midnight-node, instance: mn}
+            exp_annotations: {"description": "Finalized height has not moved. Transactions can be included but not finalized.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightfinalitystalled", "summary": "No block finalized on mn for 15 minutes"}
+
+  # Behind its peers: alert only when not in a major sync.
+  - name: behind network outside major sync
+    interval: 1m
+    input_series:
+      - series: 'substrate_block_height{status="best", job="midnight-node", instance="mn"}'
+        values: '1000+5x30'
+      - series: 'substrate_block_height{status="sync_target", job="midnight-node", instance="mn"}'
+        values: '1000+10x30'
+      - series: 'substrate_sub_libp2p_is_major_syncing{job="midnight-node", instance="mn"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MidnightNodeBehindNetwork
+        exp_alerts:
+          - exp_labels: {severity: warning, job: midnight-node, instance: mn}
+            exp_annotations: {"description": "The node is not in a major sync but has fallen behind the best block its peers report.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightnodebehindnetwork", "summary": "Midnight node mn is 100 blocks behind its peers"}
+
+  - name: behind network during major sync stays quiet
+    interval: 1m
+    input_series:
+      - series: 'substrate_block_height{status="best", job="midnight-node", instance="mn"}'
+        values: '0+100x30'
+      - series: 'substrate_block_height{status="sync_target", job="midnight-node", instance="mn"}'
+        values: '190000+10x30'
+      - series: 'substrate_sub_libp2p_is_major_syncing{job="midnight-node", instance="mn"}'
+        values: '1x30'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: MidnightNodeBehindNetwork, exp_alerts: []}
+
+  - name: major sync takes too long
+    interval: 1m
+    input_series:
+      - series: 'substrate_sub_libp2p_is_major_syncing{job="midnight-node", instance="mn"}'
+        values: '1x800'
+    alert_rule_test:
+      - {eval_time: 11h, alertname: MidnightMajorSyncTooLong, exp_alerts: []}
+      - eval_time: 13h
+        alertname: MidnightMajorSyncTooLong
+        exp_alerts:
+          - exp_labels: {severity: warning, job: midnight-node, instance: mn}
+            exp_annotations: {"description": "Initial sync is taking much longer than expected. Check that db-sync has caught up with the Cardano tip.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightmajorsynctoolong", "summary": "Midnight node mn has been in a major sync for 12 hours"}
+
+  # db-sync stops writing at minute 10: db-sync and Midnight's view of
+  # Cardano both freeze, cardano-node keeps going.
+  - name: db-sync stalls
+    interval: 1m
+    input_series:
+      - series: 'cardano_db_sync_db_block_height{job="cardano-db-sync", instance="ds"}'
+        values: '100+3x10 130x30'
+      - series: 'cardano_db_sync_node_block_height{job="cardano-db-sync", instance="ds"}'
+        values: '101+3x40'
+      - series: 'partner_chains_data_source_latest_cardano_block_slot{job="midnight-node", instance="mn"}'
+        values: '5000+60x10 5600x30'
+      - series: 'substrate_sub_libp2p_is_major_syncing{job="midnight-node", instance="mn"}'
+        values: '0x40'
+    alert_rule_test:
+      - {eval_time: 22m, alertname: DbSyncStalled, exp_alerts: []}
+      - eval_time: 26m
+        alertname: DbSyncStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, job: cardano-db-sync, instance: ds}
+            exp_annotations: {"description": "db-sync is running but the block height in its database has not changed.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#dbsyncstalled", "summary": "cardano-db-sync ds has written no block for 15 minutes"}
+      - {eval_time: 26m, alertname: CardanoNodeTipStalled, exp_alerts: []}
+      - {eval_time: 27m, alertname: MidnightCardanoObservationStalled, exp_alerts: []}
+      - eval_time: 31m
+        alertname: MidnightCardanoObservationStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, job: midnight-node, instance: mn}
+            exp_annotations: {"description": "The node reads Cardano through db-sync. Cardano makes a block about every 20 seconds, so a frozen latest slot means db-sync or cardano-node has stopped. Block production and cNIGHT observation depend on it.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightcardanoobservationstalled", "summary": "Midnight node mn has seen no new Cardano block for 20 minutes"}
+
+  - name: cardano-node tip stalls
+    interval: 1m
+    input_series:
+      - series: 'cardano_db_sync_node_block_height{job="cardano-db-sync", instance="ds"}'
+        values: '101+3x10 131x30'
+    alert_rule_test:
+      - eval_time: 26m
+        alertname: CardanoNodeTipStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, job: cardano-db-sync, instance: ds}
+            exp_annotations: {"description": "The block height that db-sync reads from cardano-node is frozen. cardano-node is stuck, has no peers, or its socket is stale.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#cardanonodetipstalled", "summary": "cardano-node has not reported a new block for 15 minutes"}
+
+  - name: db-sync falls behind cardano-node
+    interval: 1m
+    input_series:
+      - series: 'cardano_db_sync_db_block_height{job="cardano-db-sync", instance="ds"}'
+        values: '100+1x60'
+      - series: 'cardano_db_sync_node_block_height{job="cardano-db-sync", instance="ds"}'
+        values: '101+3x60'
+    alert_rule_test:
+      # lag passes 50 at minute 25, plus 30 minutes "for"
+      - {eval_time: 50m, alertname: DbSyncBehindCardanoNode, exp_alerts: []}
+      - eval_time: 56m
+        alertname: DbSyncBehindCardanoNode
+        exp_alerts:
+          - exp_labels: {severity: warning, job: cardano-db-sync, instance: ds}
+            exp_annotations: {"description": "Expected during the initial sync. After that, a lag of more than 50 blocks (about 17 minutes) means Postgres cannot keep up.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#dbsyncbehindcardanonode", "summary": "cardano-db-sync is 113 blocks behind cardano-node"}
+
+  - name: host disk and memory
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{fstype="ext4", mountpoint="/", instance="host"}'
+        values: '10x60'
+      - series: 'node_filesystem_size_bytes{fstype="ext4", mountpoint="/", instance="host"}'
+        values: '100x60'
+      - series: 'node_memory_MemAvailable_bytes{instance="host"}'
+        values: '5x60'
+      - series: 'node_memory_MemTotal_bytes{instance="host"}'
+        values: '100x60'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: HostDiskSpaceLow, exp_alerts: []}
+      - eval_time: 30m
+        alertname: HostDiskSpaceLow
+        exp_alerts:
+          - exp_labels: {severity: warning, fstype: ext4, mountpoint: /, instance: host}
+            exp_annotations: {"description": "The Midnight node, cardano-node and db-sync Postgres all grow over time. The Midnight node stops itself when its storage monitor threshold is reached.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#hostdiskspacelow", "summary": "/ on host has less than 15% free"}
+      - eval_time: 30m
+        alertname: HostMemoryLow
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: host}
+            exp_annotations: {"description": "cardano-node, db-sync and the Midnight node compete for memory. The kernel OOM killer usually picks the largest one first.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#hostmemorylow", "summary": "host has less than 10% memory available"}
+
+  - name: disk will fill within a day
+    interval: 1m
+    input_series:
+      # 39% free, losing 30 units an hour: empty in 13 hours
+      - series: 'node_filesystem_avail_bytes{fstype="ext4", mountpoint="/data", instance="host"}'
+        values: '390-0.5x600'
+      - series: 'node_filesystem_size_bytes{fstype="ext4", mountpoint="/data", instance="host"}'
+        values: '1000x600'
+      # 45% free and shrinking, but above the 40% gate: quiet
+      - series: 'node_filesystem_avail_bytes{fstype="ext4", mountpoint="/big", instance="host"}'
+        values: '900-0.5x600'
+      - series: 'node_filesystem_size_bytes{fstype="ext4", mountpoint="/big", instance="host"}'
+        values: '1000x600'
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: HostDiskWillFillIn24h
+        exp_alerts:
+          - exp_labels: {severity: critical, fstype: ext4, mountpoint: /data, instance: host}
+            exp_annotations: {"description": "Linear prediction over the last 6 hours.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#hostdiskwillfillin24h", "summary": "/data on host will fill within 24 hours at the current rate"}
+
+  # BEEFY (not loaded by default, see beefy.rules.yml)
+  - name: beefy falls behind grandpa and stalls
+    interval: 1m
+    input_series:
+      - series: 'substrate_block_height{status="finalized", job="midnight-node", instance="mn"}'
+        values: '1000+10x90'
+      - series: 'substrate_beefy_best_block{job="midnight-node", instance="mn"}'
+        values: '990+10x5 1040x85'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: MidnightBeefyLaggingGrandpa, exp_alerts: []}
+      - eval_time: 30m
+        alertname: MidnightBeefyLaggingGrandpa
+        exp_alerts:
+          - exp_labels: {severity: warning, job: midnight-node, instance: mn}
+            exp_annotations: {"description": "BEEFY finality trails GRANDPA. Check that every committee member has its BEEFY key loaded, not only registered.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightbeefylagginggrandpa", "summary": "BEEFY on mn is 260 blocks behind GRANDPA"}
+      - eval_time: 55m
+        alertname: MidnightBeefyStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, job: midnight-node, instance: mn}
+            exp_annotations: {"description": "The recovery for a stalled BEEFY is a new genesis through governance (set_new_genesis).", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightbeefystalled", "summary": "BEEFY on mn has finalized nothing for 45 minutes"}

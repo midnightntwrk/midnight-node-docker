@@ -30,6 +30,7 @@ jobs:
           docker compose -f compose.yml config -q
           docker compose -f compose-partner-chains.yml config -q
           docker compose -f proof-server.yml config -q
+          docker compose -f compose-partner-chains.yml -f compose.yml -f compose-monitoring.yml config -q
 
       - name: Run Super-linter
         uses: github/super-linter@b807e99ddd37e444d189cfd2c2ca1274d8ae8ef1  #v7
@@ -49,3 +50,32 @@ jobs:
           # tell it your default branch so it can diff
           DEFAULT_BRANCH: origin/main
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Check the Prometheus config, run the alert rule tests and check Alertmanager
+  monitoring:
+    name: Check monitoring rules
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+
+      - name: Check Prometheus config and rules
+        run: |
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool prom/prometheus:v3.15.1 \
+            check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool prom/prometheus:v3.15.1 \
+            check rules /etc/prometheus/rules/midnight.rules.yml /etc/prometheus/rules/beefy.rules.yml
+
+      - name: Test alert rules
+        run: |
+          docker run --rm -v "$PWD/monitoring/prometheus:/p:ro" -w /p/tests \
+            --entrypoint promtool prom/prometheus:v3.15.1 \
+            test rules midnight.rules.test.yml
+
+      - name: Check Alertmanager config
+        run: |
+          docker run --rm -v "$PWD/monitoring/alertmanager:/etc/alertmanager:ro" \
+            --entrypoint amtool prom/alertmanager:v0.29.0 \
+            check-config /etc/alertmanager/alertmanager.yml

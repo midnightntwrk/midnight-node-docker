@@ -27,6 +27,7 @@ Choose which compose files to use:
 - `compose.yml` for Midnight Node
 - `compose-partner-chains.yml` for Cardano + DB Sync
 - `proof-server.yml` for Local Proof Server
+- `compose-monitoring.yml` for Prometheus, Alertmanager and Grafana (see the [monitoring guide](monitoring/README.md))
 
 One can use one or multiple compose files at once.
 

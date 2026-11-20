@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - cardano-node 11.0.1, cardano-db-sync 13.7.1.0 and PostgreSQL 17, as in the Midnight docs. Needs a fresh db-sync database (see "Upgrading from an older checkout").
 - RPC, Prometheus, Postgres and Ogmios ports are published on 127.0.0.1 only. `POSTGRES_HOST_PORT` sets the host port for Postgres.
 
+- `compose-monitoring.yml`: Prometheus, Alertmanager, Grafana and node-exporter with alert rules, a dashboard and a runbook for the Midnight node, db-sync and cardano-node. CI checks the configs and runs the alert rule tests.
+
 ## 🐛 Fixes
 
 - `midnight-node.sh`, `midnight-shell.sh`, `reset-midnight.sh` and `test.sh` use the `midnight-node` container name from `compose.yml`.
