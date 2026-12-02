@@ -123,12 +123,12 @@ tests:
       - series: 'substrate_block_height{status="best", job="midnight-node", instance="mn"}'
         values: '1000+10x10 1100x20'
     alert_rule_test:
-      - {eval_time: 15m, alertname: MidnightBestBlockStalled, exp_alerts: []}
-      - eval_time: 17m
+      - {eval_time: 11m, alertname: MidnightBestBlockStalled, exp_alerts: []}
+      - eval_time: 12m
         alertname: MidnightBestBlockStalled
         exp_alerts:
           - exp_labels: {severity: critical, status: best, job: midnight-node, instance: mn}
-            exp_annotations: {"description": "Midnight produces a block about every 6 seconds. A node stuck at the same best block is either cut off, waiting on its Cardano data, or the chain itself has stopped.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightbestblockstalled", "summary": "Midnight node mn has not imported a block for 7 minutes"}
+            exp_annotations: {"description": "Midnight produces a block about every 6 seconds. A node stuck at the same best block is either cut off, waiting on its Cardano data, or the chain itself has stopped.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightbestblockstalled", "summary": "Midnight node mn has not imported a block for 2 minutes"}
 
   # GRANDPA stops at minute 10 while blocks keep coming.
   - name: finality lags and then stalls
@@ -315,3 +315,13 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, job: midnight-node, instance: mn}
             exp_annotations: {"description": "The recovery for a stalled BEEFY is a new genesis through governance (set_new_genesis).", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightbeefystalled", "summary": "BEEFY on mn has finalized nothing for 45 minutes"}
+
+  - name: node that never sets the Cardano slot gauge
+    interval: 1m
+    input_series:
+      - series: 'partner_chains_data_source_latest_cardano_block_slot{job="midnight-node", instance="mn"}'
+        values: '0x60'
+      - series: 'substrate_sub_libp2p_is_major_syncing{job="midnight-node", instance="mn"}'
+        values: '0x60'
+    alert_rule_test:
+      - {eval_time: 60m, alertname: MidnightCardanoObservationStalled, exp_alerts: []}

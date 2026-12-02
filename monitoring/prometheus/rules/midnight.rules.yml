@@ -70,12 +70,14 @@ groups:
           runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightlowpeers"
 
       - alert: MidnightBestBlockStalled
-        expr: changes(substrate_block_height{status="best"}[5m]) == 0
-        for: 2m
+        # Preview, 7 Nov to 2 Dec 2026: outside the 10 Nov outage the longest run without a
+        # block was 36 s, so 2 minutes is quiet on a healthy chain and pages 5 minutes sooner.
+        expr: changes(substrate_block_height{status="best"}[90s]) == 0
+        for: 30s
         labels:
           severity: critical
         annotations:
-          summary: "Midnight node {{ $labels.instance }} has not imported a block for 7 minutes"
+          summary: "Midnight node {{ $labels.instance }} has not imported a block for 2 minutes"
           description: "Midnight produces a block about every 6 seconds. A node stuck at the same best block is either cut off, waiting on its Cardano data, or the chain itself has stopped."
           runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightbestblockstalled"
 
@@ -124,6 +126,7 @@ groups:
       - alert: MidnightCardanoObservationStalled
         expr: |
           changes(partner_chains_data_source_latest_cardano_block_slot[15m]) == 0
+          and partner_chains_data_source_latest_cardano_block_slot > 0
           unless on (instance) substrate_sub_libp2p_is_major_syncing == 1
         for: 5m
         labels:

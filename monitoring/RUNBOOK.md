@@ -70,8 +70,9 @@ keeps few peers.
 
 ## MidnightBestBlockStalled
 
-The best block has not changed for 7 minutes (normally a new one every
-6 seconds).
+The best block has not changed for 2 minutes (normally a new one every
+6 seconds). Over 25 days of Preview, the longest gap on a healthy chain was
+36 seconds, so this is not noise.
 
 1. Is the node waiting on Cardano data? The log line
    `Unable to author block in slot... 'No latest block on chain.'` or
@@ -116,6 +117,10 @@ The latest Cardano slot that the node read from db-sync has not changed for
 20 minutes. Cardano makes a block about every 20 seconds, so db-sync or
 cardano-node has stopped. Block production and cNIGHT observation depend on
 this data. Check DbSyncStalled and CardanoNodeTipStalled.
+
+midnight-node 2.1.101 registers this gauge but never sets it, so it stays at
+0 and the alert stays silent; DbSyncStalled and CardanoNodeTipStalled cover
+the same failure until a node release sets it.
 
 ## DbSyncDown
 
