@@ -1,0 +1,222 @@
+# This file is part of https://github.com/midnightntwrk/midnight-node-docker
+# Copyright (C) 2025 Midnight Foundation
+# SPDX-License-Identifier: Apache-2.0
+# Licensed under the Apache License, Version 2.0 (the "License");
+# You may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Alerts for a Midnight node and the Cardano stack it follows.
+# Every alert links to a section of monitoring/RUNBOOK.md.
+# Tests: promtool test rules monitoring/prometheus/tests/*.test.yml
+
+groups:
+  - name: midnight-node
+    rules:
+      - record: midnight:finality_lag_blocks
+        expr: |
+          max without (status) (substrate_block_height{status="best"})
+          - max without (status) (substrate_block_height{status="finalized"})
+
+      - record: midnight:sync_gap_blocks
+        expr: |
+          max without (status) (substrate_block_height{status="sync_target"})
+          - max without (status) (substrate_block_height{status="best"})
+
+      - alert: MidnightNodeDown
+        expr: up{job="midnight-node"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Midnight node {{ $labels.instance }} is not answering metrics scrapes"
+          description: "Prometheus has not scraped {{ $labels.instance }} for 2 minutes. The node process is down, restarting, or its metrics port is blocked."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightnodedown"
+
+      - alert: MidnightNodeRestarting
+        expr: changes(substrate_process_start_time_seconds[30m]) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "Midnight node {{ $labels.instance }} restarted {{ $value }} times in 30 minutes"
+          description: "The node keeps exiting. Usual causes: db-sync Postgres unreachable or not offering TLS, wrong CFG_PRESET, out of memory."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightnoderestarting"
+
+      - alert: MidnightNoPeers
+        expr: max by (instance) (substrate_sub_libp2p_peers_count) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Midnight node {{ $labels.instance }} has no peers"
+          description: "With no peers the node cannot import or announce blocks."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightnopeers"
+
+      - alert: MidnightLowPeers
+        expr: max by (instance) (substrate_sub_libp2p_peers_count) < 3
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Midnight node {{ $labels.instance }} has only {{ $value }} peers"
+          description: "Fewer than 3 peers for 15 minutes. One more lost peer can isolate the node."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightlowpeers"
+
+      - alert: MidnightBestBlockStalled
+        # Preview, 7 Nov to 2 Dec 2026: outside the 10 Nov outage the longest run without a
+        # block was 36 s, so 2 minutes is quiet on a healthy chain and pages 5 minutes sooner.
+        expr: changes(substrate_block_height{status="best"}[90s]) == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Midnight node {{ $labels.instance }} has not imported a block for 2 minutes"
+          description: "Midnight produces a block about every 6 seconds. A node stuck at the same best block is either cut off, waiting on its Cardano data, or the chain itself has stopped."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightbestblockstalled"
+
+      - alert: MidnightFinalityLagging
+        expr: midnight:finality_lag_blocks > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "GRANDPA finality on {{ $labels.instance }} is {{ $value }} blocks behind the best block"
+          description: "Finality normally trails the best block by a few blocks. A growing gap means GRANDPA voters are offline or this node is not receiving justifications."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightfinalitylagging"
+
+      - alert: MidnightFinalityStalled
+        expr: changes(substrate_block_height{status="finalized"}[10m]) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No block finalized on {{ $labels.instance }} for 15 minutes"
+          description: "Finalized height has not moved. Transactions can be included but not finalized."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightfinalitystalled"
+
+      - alert: MidnightNodeBehindNetwork
+        expr: |
+          midnight:sync_gap_blocks > 20
+          unless on (instance) substrate_sub_libp2p_is_major_syncing == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Midnight node {{ $labels.instance }} is {{ $value }} blocks behind its peers"
+          description: "The node is not in a major sync but has fallen behind the best block its peers report."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightnodebehindnetwork"
+
+      - alert: MidnightMajorSyncTooLong
+        expr: substrate_sub_libp2p_is_major_syncing == 1
+        for: 12h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Midnight node {{ $labels.instance }} has been in a major sync for 12 hours"
+          description: "Initial sync is taking much longer than expected. Check that db-sync has caught up with the Cardano tip."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightmajorsynctoolong"
+
+      - alert: MidnightCardanoObservationStalled
+        expr: |
+          changes(partner_chains_data_source_latest_cardano_block_slot[15m]) == 0
+          and partner_chains_data_source_latest_cardano_block_slot > 0
+          unless on (instance) substrate_sub_libp2p_is_major_syncing == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Midnight node {{ $labels.instance }} has seen no new Cardano block for 20 minutes"
+          description: "The node reads Cardano through db-sync. Cardano makes a block about every 20 seconds, so a frozen latest slot means db-sync or cardano-node has stopped. Block production and cNIGHT observation depend on it."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightcardanoobservationstalled"
+
+  - name: cardano
+    rules:
+      - record: cardano:db_sync_lag_blocks
+        expr: cardano_db_sync_node_block_height - cardano_db_sync_db_block_height
+
+      - alert: DbSyncDown
+        expr: up{job="cardano-db-sync"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "cardano-db-sync {{ $labels.instance }} is not answering metrics scrapes"
+          description: "The Midnight node reads Cardano only through db-sync's Postgres. If db-sync is down the Postgres data goes stale."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#dbsyncdown"
+
+      - alert: DbSyncStalled
+        expr: changes(cardano_db_sync_db_block_height[10m]) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "cardano-db-sync {{ $labels.instance }} has written no block for 15 minutes"
+          description: "db-sync is running but the block height in its database has not changed."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#dbsyncstalled"
+
+      - alert: DbSyncBehindCardanoNode
+        expr: cardano:db_sync_lag_blocks > 50
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cardano-db-sync is {{ $value }} blocks behind cardano-node"
+          description: "Expected during the initial sync. After that, a lag of more than 50 blocks (about 17 minutes) means Postgres cannot keep up."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#dbsyncbehindcardanonode"
+
+      # Must page before the Midnight node stalls: with cardano-node stopped, the
+      # node stopped importing blocks about 12 minutes later in a drill. In
+      # 12 days of Preview the longest gap between Cardano blocks was 375 s.
+      - alert: CardanoNodeTipStalled
+        expr: changes(cardano_db_sync_node_block_height[6m]) == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "cardano-node has not reported a new block for 7 minutes"
+          description: "The block height that db-sync reads from cardano-node is frozen. cardano-node is stuck, has no peers, or its socket is stale."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#cardanonodetipstalled"
+
+  - name: host
+    rules:
+      - alert: HostDiskSpaceLow
+        expr: |
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+          / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"} < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} has less than 15% free"
+          description: "The Midnight node, cardano-node and db-sync Postgres all grow over time. The Midnight node stops itself when its storage monitor threshold is reached."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#hostdiskspacelow"
+
+      - alert: HostDiskWillFillIn24h
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}[6h], 24 * 3600) < 0
+          and node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"} < 0.4
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.mountpoint }} on {{ $labels.instance }} will fill within 24 hours at the current rate"
+          description: "Linear prediction over the last 6 hours."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#hostdiskwillfillin24h"
+
+      - alert: HostMemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} has less than 10% memory available"
+          description: "cardano-node, db-sync and the Midnight node compete for memory. The kernel OOM killer usually picks the largest one first."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#hostmemorylow"

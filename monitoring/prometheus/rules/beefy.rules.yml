@@ -1,0 +1,47 @@
+# This file is part of https://github.com/midnightntwrk/midnight-node-docker
+# Copyright (C) 2025 Midnight Foundation
+# SPDX-License-Identifier: Apache-2.0
+# Licensed under the Apache License, Version 2.0 (the "License");
+# You may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# BEEFY is switched off on purpose since the v3 runtime upgrade (see
+# midnightntwrk/midnight-node#2472). This file is NOT loaded by default.
+# Add it to rule_files in prometheus.yml once BEEFY is turned back on with
+# set_new_genesis.
+
+groups:
+  - name: midnight-beefy
+    rules:
+      - record: midnight:beefy_lag_blocks
+        expr: |
+          max without (status) (substrate_block_height{status="finalized"})
+          - on (instance) group_left () max by (instance) (substrate_beefy_best_block)
+
+      - alert: MidnightBeefyLaggingGrandpa
+        expr: midnight:beefy_lag_blocks > 100
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "BEEFY on {{ $labels.instance }} is {{ $value }} blocks behind GRANDPA"
+          description: "BEEFY finality trails GRANDPA. Check that every committee member has its BEEFY key loaded, not only registered."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightbeefylagginggrandpa"
+
+      - alert: MidnightBeefyStalled
+        expr: changes(substrate_beefy_best_block[30m]) == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BEEFY on {{ $labels.instance }} has finalized nothing for 45 minutes"
+          description: "The recovery for a stalled BEEFY is a new genesis through governance (set_new_genesis)."
+          runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#midnightbeefystalled"

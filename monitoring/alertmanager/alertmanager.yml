@@ -1,0 +1,41 @@
+# This file is part of https://github.com/midnightntwrk/midnight-node-docker
+# Copyright (C) 2025 Midnight Foundation
+# SPDX-License-Identifier: Apache-2.0
+# Licensed under the Apache License, Version 2.0 (the "License");
+# You may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Alerts are visible at http://127.0.0.1:9093 with this config, but they are
+# not sent anywhere. Replace the "default" receiver with your pager, chat or
+# e-mail integration: https://prometheus.io/docs/alerting/latest/configuration/
+
+route:
+  receiver: default
+  group_by: [alertname, instance]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: default
+
+inhibit_rules:
+  # A node that is down also has no peers and imports no blocks.
+  - source_matchers: [alertname = MidnightNodeDown]
+    target_matchers: [alertname =~ "Midnight.*"]
+    equal: [instance]
+  # A stalled cardano-node also stalls db-sync and Midnight's view of Cardano.
+  - source_matchers: [alertname = CardanoNodeTipStalled]
+    target_matchers: [alertname =~ "DbSyncStalled|MidnightCardanoObservationStalled"]
+  # While db-sync is catching up (for example the initial sync) the Midnight
+  # node cannot import blocks. Page on the cause, not on every symptom.
+  - source_matchers: [alertname = DbSyncBehindCardanoNode]
+    target_matchers: [alertname =~ "MidnightBestBlockStalled|MidnightFinalityStalled|MidnightMajorSyncTooLong"]
