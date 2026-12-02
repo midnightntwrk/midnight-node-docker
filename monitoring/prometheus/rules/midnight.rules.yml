@@ -171,13 +171,16 @@ groups:
           description: "Expected during the initial sync. After that, a lag of more than 50 blocks (about 17 minutes) means Postgres cannot keep up."
           runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#dbsyncbehindcardanonode"
 
+      # Must page before the Midnight node stalls: with cardano-node stopped, the
+      # node stopped importing blocks about 12 minutes later in a drill. In
+      # 12 days of Preview the longest gap between Cardano blocks was 375 s.
       - alert: CardanoNodeTipStalled
-        expr: changes(cardano_db_sync_node_block_height[10m]) == 0
-        for: 5m
+        expr: changes(cardano_db_sync_node_block_height[6m]) == 0
+        for: 1m
         labels:
           severity: critical
         annotations:
-          summary: "cardano-node has not reported a new block for 15 minutes"
+          summary: "cardano-node has not reported a new block for 7 minutes"
           description: "The block height that db-sync reads from cardano-node is frozen. cardano-node is stuck, has no peers, or its socket is stale."
           runbook_url: "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#cardanonodetipstalled"
 

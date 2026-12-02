@@ -146,8 +146,10 @@ up: check disk latency and memory, and Postgres tuning
 
 ## CardanoNodeTipStalled
 
-The block height db-sync reads from cardano-node has not changed for 15
-minutes.
+The block height db-sync reads from cardano-node has not changed for 7
+minutes. Act now: in a drill with cardano-node stopped, the Midnight node
+stopped importing blocks about 12 minutes later. In 12 days of Preview the
+longest gap between Cardano blocks was 375 s.
 
 1. `./cardano-cli.sh query tip`: does `syncProgress` move?
 2. `docker logs --tail 100 cardano-node` for peer or disk errors.

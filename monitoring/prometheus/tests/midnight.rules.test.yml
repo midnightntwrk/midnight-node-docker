@@ -229,11 +229,12 @@ tests:
       - series: 'cardano_db_sync_node_block_height{job="cardano-db-sync", instance="ds"}'
         values: '101+3x10 131x30'
     alert_rule_test:
-      - eval_time: 26m
+      - {eval_time: 15m, alertname: CardanoNodeTipStalled, exp_alerts: []}
+      - eval_time: 16m
         alertname: CardanoNodeTipStalled
         exp_alerts:
           - exp_labels: {severity: critical, job: cardano-db-sync, instance: ds}
-            exp_annotations: {"description": "The block height that db-sync reads from cardano-node is frozen. cardano-node is stuck, has no peers, or its socket is stale.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#cardanonodetipstalled", "summary": "cardano-node has not reported a new block for 15 minutes"}
+            exp_annotations: {"description": "The block height that db-sync reads from cardano-node is frozen. cardano-node is stuck, has no peers, or its socket is stale.", "runbook_url": "https://github.com/midnightntwrk/midnight-node-docker/blob/main/monitoring/RUNBOOK.md#cardanonodetipstalled", "summary": "cardano-node has not reported a new block for 7 minutes"}
 
   - name: db-sync falls behind cardano-node
     interval: 1m
